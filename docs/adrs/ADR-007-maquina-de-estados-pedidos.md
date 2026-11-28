@@ -5,7 +5,7 @@
 
 ## Contexto
 
-A máquina de estados existente limita os estados seguintes de cada pedido. Antes da mudança da fase 2, `SHIPPED` admitia somente `DELIVERED`.
+A máquina de estados existente limita os estados seguintes de cada pedido. Antes da mudança da fase 2, `SHIPPED` admitia somente `DELIVERED`; após a mudança, também admite `CANCELLED`.
 
 O código foi atualizado para permitir o cancelamento de pedidos já enviados. O estoque deve ser reabastecido quando essa transição ocorrer.
 

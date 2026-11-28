@@ -26,8 +26,8 @@
     <a href="tracker.html">Tracker</a>
     <a href="adrs.html">ADRs</a>
   </nav>
-  <p class="meta"><strong>Commit de origem:</strong> <code>6934df1ce7ea42b64409516dbbd87a7b5d694615</code><br>
-  <strong>Gerado em:</strong> 2026-11-28T19:11:04.340Z</p>
+  <p class="meta"><strong>Commit de origem:</strong> <code>6a269ccdcf631c395b00ecf72a85b5cb0bfa6332</code><br>
+  <strong>Gerado em:</strong> 2026-11-28T19:11:53.338Z</p>
   <h2>ADR-001-outbox-no-mysql</h2>
 <h1>ADR-001: Outbox no MySQL</h1>
 <ul>
@@ -251,7 +251,7 @@
 <li>Data: 2026-11-28</li>
 </ul>
 <h2>Contexto</h2>
-<p>A máquina de estados existente limita os estados seguintes de cada pedido. Antes da mudança da fase 2, <code>SHIPPED</code> admitia somente <code>DELIVERED</code>.</p>
+<p>A máquina de estados existente limita os estados seguintes de cada pedido. Antes da mudança da fase 2, <code>SHIPPED</code> admitia somente <code>DELIVERED</code>; após a mudança, também admite <code>CANCELLED</code>.</p>
 <p>O código foi atualizado para permitir o cancelamento de pedidos já enviados. O estoque deve ser reabastecido quando essa transição ocorrer.</p>
 <h2>Decisão</h2>
 <p>Permitir a transição <code>SHIPPED -&gt; CANCELLED</code> em <code>src/modules/orders/order.status.ts</code>.</p>

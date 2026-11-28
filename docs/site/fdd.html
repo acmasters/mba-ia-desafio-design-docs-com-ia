@@ -26,8 +26,8 @@
     <a href="tracker.html">Tracker</a>
     <a href="adrs.html">ADRs</a>
   </nav>
-  <p class="meta"><strong>Commit de origem:</strong> <code>6934df1ce7ea42b64409516dbbd87a7b5d694615</code><br>
-  <strong>Gerado em:</strong> 2026-11-28T19:11:04.340Z</p>
+  <p class="meta"><strong>Commit de origem:</strong> <code>6a269ccdcf631c395b00ecf72a85b5cb0bfa6332</code><br>
+  <strong>Gerado em:</strong> 2026-11-28T19:11:53.338Z</p>
   <h1>FDD: Sistema de Webhooks de Notificação de Pedidos</h1>
 <h2>Contexto e motivação técnica</h2>
 <p>O OMS hoje exige polling em <code>GET /orders</code> para observar mudanças de status. A feature criará uma integração outbound sem acoplar chamadas externas à transação de pedido.</p>
@@ -76,6 +76,7 @@
 <li>Faz commit da transação.</li>
 </ol>
 <p>Qualquer falha na outbox causa rollback da transação completa.</p>
+<p>A transição <code>SHIPPED</code> → <code>CANCELLED</code> também gera evento de mudança de status no outbox.</p>
 <p>Payload JSON:</p>
 <pre><code>{
   &quot;event_id&quot;: &quot;6f5a7a12-7f1d-4e87-bc2c-123456789abc&quot;,

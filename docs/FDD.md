@@ -54,6 +54,8 @@ Regra da máquina de estados vigente: um pedido em `SHIPPED` pode mudar para `DE
 
 Qualquer falha na outbox causa rollback da transação completa.
 
+A transição `SHIPPED` → `CANCELLED` também gera evento de mudança de status no outbox.
+
 Payload JSON:
 
 ```json
