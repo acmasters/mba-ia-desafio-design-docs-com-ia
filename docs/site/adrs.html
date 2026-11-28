@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ADRs</title>
+  <style>
+    body { max-width: 980px; margin: 0 auto; padding: 24px; font-family: system-ui, sans-serif; line-height: 1.55; color: #172033; }
+    nav { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; background: #eef3f8; }
+    nav a { color: #155eef; }
+    .meta { border: 1px solid #cbd5e1; background: #f8fafc; padding: 12px; margin-bottom: 20px; }
+    table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; }
+    th { background: #eef3f8; }
+    pre { overflow-x: auto; background: #111827; color: #f9fafb; padding: 16px; }
+    code { background: #edf2f7; padding: 2px 4px; }
+    pre code { background: transparent; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="index.html">Início</a>
+    <a href="prd.html">PRD</a>
+    <a href="rfc.html">RFC</a>
+    <a href="fdd.html">FDD</a>
+    <a href="tracker.html">Tracker</a>
+    <a href="adrs.html">ADRs</a>
+  </nav>
+  <p class="meta"><strong>Commit de origem:</strong> <code>e7f6311b96ee3b21bf8cb7077f53a6e4045143eb</code><br>
+  <strong>Gerado em:</strong> 2026-11-28T19:10:18.098Z</p>
+  <h2>ADR-001-outbox-no-mysql</h2>
+<h1>ADR-001: Outbox no MySQL</h1>
+<ul>
+<li>Status: Aceita</li>
+<li>Data: 2026-11-28</li>
+</ul>
+<h2>Contexto</h2>
+<p>O método <code>changeStatus</code> atualiza o pedido, registra o histórico e altera estoque dentro de uma única transação. Uma chamada HTTP síncrona dentro dessa transação bloquearia o processo durante a resposta do cliente e poderia fazer a alteração de status depender da disponibilidade de um sistema externo. A reunião decidiu que o disparo de webhooks deve ser desacoplado da transação principal.</p>
+<p>O projeto já usa MySQL como banco principal via Prisma e não possui mecanismo de filas ou eventos em produção.</p>
+<h2>Decisão</h2>
+<p>Adotar o padrão Transactional Outbox em MySQL. Dentro da mesma transação de mudança de status, o serviço registrará um evento em uma tabela de outbox. Um worker separado consumirá os registros pendentes e enviará as notificações.</p>
+<p>O rollback da transação principal também desfará a inserção na outbox. Uma inserção bem-sucedida na outbox será o registro durável de que o evento precisa ser entregue.</p>
+<h2>Alternativas Consideradas</h2>
+<ul>
+<li><strong>HTTP síncrono em <code>OrderService.changeStatus</code>:</strong> descartado porque aumenta latência e acoplamento, além de tornar a mudança de status dependente da disponibilidade do cliente.</li>
+<li><strong>Redis Streams:</strong> descartado porque exigiria nova infraestrutura de cluster Redis para resolver um problema que o MySQL existente já atende.</li>
+</ul>
+<h2>Consequências</h2>
+<h3>Positivas</h3>
+<ul>
+<li>Mantém consistência entre alteração de status e criação do evento.</li>
+<li>Evita bloquear a transação de pedido por chamadas externas.</li>
+<li>Reutiliza o banco MySQL e a stack existente.</li>
+</ul>
+<h3>Negativas</h3>
+<ul>
+<li>Introduz uma tabela adicional e lógica de polling.</li>
+<li>Pode haver latência até o próximo ciclo do worker.</li>
+<li>Exige operação e limpeza das linhas já entregues.</li>
+</ul>
+<h2>Rastreabilidade</h2>
+<ul>
+<li><code>[09:03] Larissa</code>, <code>[09:04] Bruno</code>, <code>[09:06] Diego</code>, <code>[09:07] Larissa</code></li>
+<li><code>[09:40] Bruno</code>, <code>[09:41] Diego</code></li>
+<li><code>src/modules/orders/order.service.ts</code></li>
+<li><code>prisma/schema.prisma</code></li>
+</ul>
+<h2>ADR-002-retry-backoff-dlq</h2>
+<h1>ADR-002: Retry com backoff exponencial e DLQ</h1>
+<ul>
+<li>Status: Aceita</li>
+<li>Data: 2026-11-28</li>
+</ul>
+<h2>Contexto</h2>
+<p>Um endpoint cliente pode ficar temporariamente indisponível. A entrega não pode voltar a bloquear a API nem ficar pendurada indefinidamente. A equipe precisa de uma política limitada de tentativas e de uma forma operacional de investigar falhas permanentes.</p>
+<h2>Decisão</h2>
+<p>Cada entrega falha terá cinco tentativas no total, após a primeira tentativa: os intervalos entre tentativas serão 1 minuto, 5 minutos, 30 minutos, 2 horas e 12 horas. O timeout de cada chamada HTTP será de 10 segundos.</p>
+<p>Após a última tentativa, a entrega será movida para uma tabela <code>webhook_dead_letter</code> separada da outbox principal. O reprocessamento ocorrerá manualmente por endpoint administrativo.</p>
+<h2>Alternativas Consideradas</h2>
+<ul>
+<li><strong>Três tentativas:</strong> descartada por cobrir pouco tempo de indisponibilidade; um cliente em manutenção poderia ser descartado em cerca de 30 minutos.</li>
+<li><strong>Retry indefinido:</strong> descartado porque deixaria eventos pendentes sem limite, dificultando a operação e mantendo recursos ocupados indefinidamente.</li>
+<li><strong>Marcar como <code>failed</code> somente na outbox:</strong> descartado em favor de uma DLQ separada, que mantém a outbox limpa e preserva payload, motivo e timestamp para evidência e replay.</li>
+</ul>
+<h2>Consequências</h2>
+<h3>Positivas</h3>
+<ul>
+<li>Contém a carga causada por clientes indisponíveis.</li>
+<li>Cobre uma janela operacional de indisponibilidade próxima de 15 horas.</li>
+<li>Separa falhas permanentes da fila ativa e permite replay manual.</li>
+</ul>
+<h3>Negativas</h3>
+<ul>
+<li>A entrega pode levar horas em cenários com falhas consecutivas.</li>
+<li>Reprocessamento exige intervenção humana ou operação administrativa.</li>
+<li>A DLQ precisa de retenção e critérios operacionais que ainda não foram decididos.</li>
+</ul>
+<h2>Rastreabilidade</h2>
+<ul>
+<li><code>[09:14] Larissa</code>, <code>[09:15] Diego</code> até <code>[09:18] Diego</code></li>
+<li><code>[09:42] Diego</code>, <code>[09:42] Sofia</code></li>
+</ul>
+<h2>ADR-003-hmac-segundo-endpoint</h2>
+<h1>ADR-003: HMAC-SHA256 com secret por endpoint</h1>
+<ul>
+<li>Status: Aceita</li>
+<li>Data: 2026-11-28</li>
+</ul>
+<h2>Contexto</h2>
+<p>Os clientes recebem payloads fora da infraestrutura da aplicação. Precisam validar autenticidade e integridade das mensagens. Uma única secret global criaria um risco transversal: o vazamento de uma secret exporia todos os endpoints.</p>
+<h2>Decisão</h2>
+<p>Assinar o corpo JSON de cada entrega com HMAC-SHA256, usando uma secret exclusiva do endpoint webhook. A assinatura será enviada no header <code>X-Signature</code>.</p>
+<p>Ao cadastrar um endpoint, a secret será gerada pela aplicação e devolvida na criação. A rota de manutenção permitirá rotação. Durante a troca, a secret anterior permanecerá válida por 24 horas e a nova secret passará a ser usada nas novas entregas.</p>
+<p>URLs HTTP serão rejeitadas; somente HTTPS será aceito.</p>
+<h2>Alternativas Consideradas</h2>
+<ul>
+<li><strong>Chave secreta global da plataforma:</strong> descartada porque vazamento em um cliente ou ambiente afetaria todas as integrações.</li>
+<li><strong>Assinatura sem compartilhamento de secret, como mTLS:</strong> descartada desta fase por não ter sido proposta nem modelada na reunião como requisito operacional disponível.</li>
+</ul>
+<h2>Consequências</h2>
+<h3>Positivas</h3>
+<ul>
+<li>Permite validar origem e integridade sem confiar apenas no transporte.</li>
+<li>Limita o impacto de vazamento ao endpoint correspondente.</li>
+<li>A janela de 24 horas reduz indisponibilidade durante migração de secret.</li>
+</ul>
+<h3>Negativas</h3>
+<ul>
+<li>A operação precisa armazenar e proteger secrets por endpoint.</li>
+<li>Clientes devem implementar verificação de assinatura e troca segura.</li>
+<li>A rotação precisa de estados e auditoria para garantir que a secret antiga expire.</li>
+</ul>
+<h2>Rastreabilidade</h2>
+<ul>
+<li><code>[09:19] Sofia</code> até <code>[09:23] Sofia</code></li>
+<li><code>src/middlewares/auth.middleware.ts</code></li>
+<li><code>src/middlewares/validate.middleware.ts</code></li>
+</ul>
+<h2>ADR-004-at-least-once-event-id</h2>
+<h1>ADR-004: Entrega at-least-once com X-Event-Id</h1>
+<ul>
+<li>Status: Aceita</li>
+<li>Data: 2026-11-28</li>
+</ul>
+<h2>Contexto</h2>
+<p>Retries podem resultar em duas entregas do mesmo evento quando o cliente recebe o payload mas a aplicação não recebe ou não interpreta corretamente a resposta HTTP. Ao mesmo tempo, garantir exactly-once entre dois sistemas requer coordenação além do desenho desta fase.</p>
+<h2>Decisão</h2>
+<p>Adotar entrega at-least-once. Cada evento da outbox terá um UUID persistido como <code>event_id</code>, enviado no header <code>X-Event-Id</code>. O cliente é responsável por deduplicar eventos usando esse identificador.</p>
+<h2>Alternativas Consideradas</h2>
+<ul>
+<li><strong>Exactly-once distribuído:</strong> descartado por exigir coordenação transacional entre a aplicação e o receptor e por aumentar significativamente a complexidade.</li>
+<li><strong>Retry sem identificador estável:</strong> descartado porque o cliente não conseguiria distinguir a repetição de uma entrega nova.</li>
+</ul>
+<h2>Consequências</h2>
+<h3>Positivas</h3>
+<ul>
+<li>Permite replay seguro após falha ou timeout sem perder o evento.</li>
+<li>Distingue reentrega de evento novo por meio do mesmo identificador.</li>
+<li>Alinha o comportamento a padrões comuns de mercado citados na reunião.</li>
+</ul>
+<h3>Negativas</h3>
+<ul>
+<li>Duplicatas podem ocorrer e precisam ser tratadas pelo cliente.</li>
+<li>A aplicação não garante exatamente uma entrega aos sistemas receptores.</li>
+<li>É necessário documentar claramente o protocolo de deduplicação.</li>
+</ul>
+<h2>Rastreabilidade</h2>
+<ul>
+<li><code>[09:24] Diego</code> até <code>[09:26] Larissa</code></li>
+<li><code>[09:43] Diego</code> até <code>[09:45] Diego</code></li>
+</ul>
+<h2>ADR-005-worker-polling-separado</h2>
+<h1>ADR-005: Worker separado em polling</h1>
+<ul>
+<li>Status: Aceita</li>
+<li>Data: 2026-11-28</li>
+</ul>
+<h2>Contexto</h2>
+<p>O MySQL não oferece um listener externo equivalente ao NOTIFY/LISTEN. A entrega deve ocorrer em processo separado para sobreviver a reinícios da API. A equipe precisa atender latência abaixo de 10 segundos sem introduzir uma fila externa.</p>
+<h2>Decisão</h2>
+<p>Criar um entry-point <code>src/worker.ts</code>, executado pelo script <code>npm run worker</code>, em processo distinto da API. O worker consultará a outbox a cada 2 segundos, buscará registros pendentes mais antigos em lote pequeno e processará entregas sequencialmente enquanto existir uma única instância.</p>
+<p>O worker usará <code>DATABASE_URL</code> e terá uma nova instância de <code>PrismaClient</code>, adequada ao processo Node separado.</p>
+<h2>Alternativas Consideradas</h2>
+<ul>
+<li><strong>Worker dentro da API:</strong> descartado porque reinício da API poderia interromper o processo e porque acoplaria a entrega ao ciclo de vida da API.</li>
+<li><strong>Triggers ou mecanismos improvisados no banco:</strong> descartados porque MySQL triggers não notificam processos externos e exigiriam solução artificial.</li>
+<li><strong>Fila externa:</strong> descartada por exigir infraestrutura adicional e superar a necessidade atual.</li>
+</ul>
+<h2>Consequências</h2>
+<h3>Positivas</h3>
+<ul>
+<li>O ciclo de polling de 2 segundos atende o requisito de entrega abaixo de 10 segundos.</li>
+<li>Separa o ciclo de vida da entrega do servidor HTTP.</li>
+<li>Reutiliza a mesma base de dados e stack.</li>
+</ul>
+<h3>Negativas</h3>
+<ul>
+<li>Um único worker é assumido para preservar ordem por pedido.</li>
+<li>Escalar com múltiplos workers pode quebrar a ordem implícita e exige particionamento futuro.</li>
+<li>Linhas entregues podem crescer até serem arquivadas fora do escopo desta fase.</li>
+</ul>
+<h2>Rastreabilidade</h2>
+<ul>
+<li><code>[09:08] Diego</code>, <code>[09:09] Diego</code> até <code>[09:13] Larissa</code></li>
+<li><code>src/server.ts</code></li>
+<li><code>src/config/database.ts</code></li>
+<li><code>package.json</code></li>
+</ul>
+<h2>ADR-006-reuso-padroes-projeto</h2>
+<h1>ADR-006: Reuso dos padrões existentes do projeto</h1>
+<ul>
+<li>Status: Aceita</li>
+<li>Data: 2026-11-28</li>
+</ul>
+<h2>Contexto</h2>
+<p>A aplicação adota módulos por domínio, validação Zod, classes de erro centralizadas, autenticação JWT e logging Pino. Introduzir padrões paralelos aumentaria a curva de manutenção e dividiria a forma como o time implementa e testa novos módulos.</p>
+<h2>Decisão</h2>
+<p>Implementar o módulo de webhooks em <code>src/modules/webhooks/</code> com controller, service, repository, routes e schemas. Reutilizar <code>AppError</code>, <code>NotFoundError</code>, <code>ValidationError</code>, <code>authenticate</code>, <code>requireRole</code>, <code>validate</code>, o middleware centralizado de erros e o logger Pino.</p>
+<p>Erros específicos terão prefixo <code>WEBHOOK_</code>. Integrações administrativas usarão <code>requireRole('ADMIN')</code>.</p>
+<h2>Alternativas Consideradas</h2>
+<ul>
+<li><strong>Padrões específicos e independentes para webhooks:</strong> descartados para evitar duplicação de autenticação, validação, serialização de erros e logging.</li>
+<li><strong>Criar um novo framework genérico de módulos:</strong> considerado fora da necessidade; o padrão existente já atende e não requer abstração adicional nesta fase.</li>
+</ul>
+<h2>Consequências</h2>
+<h3>Positivas</h3>
+<ul>
+<li>Preserva consistência arquitetural e reduz trabalho de integração.</li>
+<li>Permite que o middleware central processe <code>WEBHOOK_*</code> sem alterações especiais.</li>
+<li>Facilita testes seguindo os padrões já usados no projeto.</li>
+</ul>
+<h3>Negativas</h3>
+<ul>
+<li>Funcionalidades específicas de entrega exigirão classes e modelos novos dentro do padrão atual.</li>
+<li>Toda a configuração precisa ser conectada ao composição da aplicação em <code>src/app.ts</code> e <code>src/routes/index.ts</code>.</li>
+</ul>
+<h2>Rastreabilidade</h2>
+<ul>
+<li><code>[09:27] Bruno</code> até <code>[09:30] Larissa</code></li>
+<li><code>[09:35] Larissa</code> até <code>[09:36] Sofia</code></li>
+<li><code>src/modules/orders/order.routes.ts</code></li>
+<li><code>src/middlewares/auth.middleware.ts</code></li>
+<li><code>src/middlewares/error.middleware.ts</code></li>
+<li><code>src/shared/errors/app-error.ts</code></li>
+<li><code>src/shared/logger/index.ts</code></li>
+</ul>
+<h2>ADR-007-maquina-de-estados-pedidos</h2>
+<h1>ADR-007: Transição SHIPPED para CANCELLED</h1>
+<ul>
+<li>Status: Aceita</li>
+<li>Data: 2026-11-28</li>
+</ul>
+<h2>Contexto</h2>
+<p>A máquina de estados existente limita os estados seguintes de cada pedido. Antes da mudança da fase 2, <code>SHIPPED</code> admitia somente <code>DELIVERED</code>.</p>
+<p>O código foi atualizado para permitir o cancelamento de pedidos já enviados. O estoque deve ser reabastecido quando essa transição ocorrer.</p>
+<h2>Decisão</h2>
+<p>Permitir a transição <code>SHIPPED -&gt; CANCELLED</code> em <code>src/modules/orders/order.status.ts</code>.</p>
+<p>Manter a validação e o fluxo transacional de <code>OrderService.changeStatus</code>: validar a transição, reabastecer estoque na nova transição e registrar status anterior e status novo.</p>
+<h2>Alternativas Consideradas</h2>
+<ul>
+<li><strong>Não permitir cancelamento após envio:</strong> alternativa descartada para permitir operação administrativa de pedidos enviados que precisam ser cancelados.</li>
+<li><strong>Permitir diretamente sem reabastecimento:</strong> descartada porque estoque debitado em <code>PENDING -&gt; PAID</code> precisa ser devolvido em cancelamentos válidos.</li>
+</ul>
+<h2>Consequências</h2>
+<h3>Positivas</h3>
+<ul>
+<li>Pedido enviado pode ser cancelado de forma validada.</li>
+<li>Estoque é restituído pela regra existente de cancelamento.</li>
+<li>A mudança usa a máquina de estados já centralizada no projeto.</li>
+</ul>
+<h3>Negativas</h3>
+<ul>
+<li>Novos testes são necessários para garantir reabastecimento e histórico.</li>
+<li>Clientes podem receber um evento <code>SHIPPED -&gt; CANCELLED</code>.</li>
+</ul>
+<h2>Rastreabilidade</h2>
+<ul>
+<li><code>[09:43] Diego</code> — formato do evento de mudança de status</li>
+<li><code>src/modules/orders/order.status.ts</code></li>
+<li><code>src/modules/orders/order.service.ts</code></li>
+</ul>
+</body>
+</html>

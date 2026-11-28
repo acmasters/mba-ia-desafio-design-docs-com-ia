@@ -1,0 +1,11 @@
+{
+  "source_commit": "e7f6311b96ee3b21bf8cb7077f53a6e4045143eb",
+  "generated_at": "2026-11-28T19:10:18.098Z",
+  "documents": [
+    "docs/PRD.md",
+    "docs/RFC.md",
+    "docs/FDD.md",
+    "docs/adrs/",
+    "docs/TRACKER.md"
+  ]
+}

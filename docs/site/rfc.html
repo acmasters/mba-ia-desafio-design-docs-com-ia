@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RFC</title>
+  <style>
+    body { max-width: 980px; margin: 0 auto; padding: 24px; font-family: system-ui, sans-serif; line-height: 1.55; color: #172033; }
+    nav { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; background: #eef3f8; }
+    nav a { color: #155eef; }
+    .meta { border: 1px solid #cbd5e1; background: #f8fafc; padding: 12px; margin-bottom: 20px; }
+    table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; }
+    th { background: #eef3f8; }
+    pre { overflow-x: auto; background: #111827; color: #f9fafb; padding: 16px; }
+    code { background: #edf2f7; padding: 2px 4px; }
+    pre code { background: transparent; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="index.html">Início</a>
+    <a href="prd.html">PRD</a>
+    <a href="rfc.html">RFC</a>
+    <a href="fdd.html">FDD</a>
+    <a href="tracker.html">Tracker</a>
+    <a href="adrs.html">ADRs</a>
+  </nav>
+  <p class="meta"><strong>Commit de origem:</strong> <code>e7f6311b96ee3b21bf8cb7077f53a6e4045143eb</code><br>
+  <strong>Gerado em:</strong> 2026-11-28T19:10:18.098Z</p>
+  <h1>RFC: Sistema de Webhooks de Notificação de Pedidos</h1>
+<h2>Metadados</h2>
+<ul>
+<li>Autor: equipe técnica do OMS</li>
+<li>Status: Em revisão</li>
+<li>Data: 28/11/2026</li>
+<li>Revisores: Larissa (Tech Lead), Marcos (Product Manager), Bruno (Engenheiro Pleno), Diego (Engenheiro Sênior), Sofia (Engenheira de Segurança)</li>
+</ul>
+<h2>TL;DR</h2>
+<p>Propomos registrar eventos de mudança de status em uma outbox MySQL dentro da mesma transação que altera o pedido. Um processo separado <code>src/worker.ts</code>, em polling a cada 2 segundos, entregará payloads HTTPS aos endpoints configurados pelos clientes e aplicará retry limitado com DLQ. Os eventos terão HMAC-SHA256 por endpoint e <code>X-Event-Id</code> UUID para deduplicação no receptor.</p>
+<h2>Contexto e problema</h2>
+<p>Os clientes B2B consultam <code>GET /orders</code> repetidamente para descobrir alterações. Três clientes solicitaram notificações próximas de tempo real, com prazo considerado aceitável abaixo de 10 segundos. Uma chamada HTTP síncrona dentro da transação de status poderia bloquear ou reverter operações por indisponibilidade do cliente externo.</p>
+<h2>Proposta técnica</h2>
+<ol>
+<li>Criar um módulo de webhooks no padrão modular existente.</li>
+<li>Inserir eventos elegíveis na outbox MySQL na mesma transação de <code>changeStatus</code>.</li>
+<li>Executar um worker em processo separado e polling de 2 segundos.</li>
+<li>Assinar mensagens com HMAC-SHA256 e secret exclusiva por endpoint.</li>
+<li>Entregar com semântica at-least-once e identificador estável <code>X-Event-Id</code>.</li>
+<li>Repetir falhas temporariamente e mover falhas permanentes para DLQ.</li>
+</ol>
+<p>Os detalhes operacionais ficam no <a href="FDD.md">FDD</a>. Decisões fechadas estão nos <a href="adrs/README.md">ADRs</a>.</p>
+<h2>Alternativas consideradas</h2>
+<ul>
+<li><strong>HTTP síncrono em <code>OrderService.changeStatus</code>:</strong> descartado por bloquear a transação de pedido e acoplar o OMS à latência e disponibilidade de sistemas externos. Trade-off: implementação direta, porém indisponibilidade do receptor afetaria operações internas.</li>
+<li><strong>Redis Streams:</strong> descartado por exigir infraestrutura adicional e ser overengineering para o time e volume atuais. Trade-off: mensageria dedicada, mas com custo operacional maior.</li>
+<li><strong>Triggers/notificação nativa do MySQL:</strong> descartado porque o banco não oferece listener externo e o trigger só executa SQL. Trade-off: menor polling, mas integração artificial e acoplamento ao banco.</li>
+</ul>
+<h2>Questões em aberto</h2>
+<ul>
+<li>Rate limiting por cliente: observar e decidir depois, não implementado nesta fase.</li>
+<li>Retenção e limpeza da outbox: só o arquivamento futuro foi citado.</li>
+<li>Escala do worker: preservar single-worker; particionamento por <code>order_id</code> ou locks ficam para o futuro.</li>
+<li>Retenção detalhada da DLQ e alertas operacionais: replay existe, mas automação não foi decidida.</li>
+</ul>
+<h2>Impacto e riscos</h2>
+<ul>
+<li>Banco: novas tabelas para endpoints, outbox, entregas e DLQ.</li>
+<li>Operação: novo processo separado que deve permanecer ativo.</li>
+<li>Segurança: URLs HTTPS, secret por endpoint e rotação.</li>
+<li>Consistência: at-least-once pode produzir duplicatas.</li>
+<li>Disponibilidade: falhas prolongadas levam eventos à DLQ após a política definida.</li>
+</ul>
+<h2>Decisões relacionadas</h2>
+<ul>
+<li><a href="adrs/ADR-001-outbox-no-mysql.md">ADR-001 - Outbox no MySQL</a></li>
+<li><a href="adrs/ADR-002-retry-backoff-dlq.md">ADR-002 - Retry e DLQ</a></li>
+<li><a href="adrs/ADR-003-hmac-segundo-endpoint.md">ADR-003 - HMAC por endpoint</a></li>
+<li><a href="adrs/ADR-004-at-least-once-event-id.md">ADR-004 - At-least-once</a></li>
+<li><a href="adrs/ADR-005-worker-polling-separado.md">ADR-005 - Worker separado</a></li>
+<li><a href="adrs/ADR-006-reuso-padroes-projeto.md">ADR-006 - Padrões existentes</a></li>
+</ul>
+</body>
+</html>

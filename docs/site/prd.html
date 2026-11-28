@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PRD</title>
+  <style>
+    body { max-width: 980px; margin: 0 auto; padding: 24px; font-family: system-ui, sans-serif; line-height: 1.55; color: #172033; }
+    nav { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; background: #eef3f8; }
+    nav a { color: #155eef; }
+    .meta { border: 1px solid #cbd5e1; background: #f8fafc; padding: 12px; margin-bottom: 20px; }
+    table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; }
+    th { background: #eef3f8; }
+    pre { overflow-x: auto; background: #111827; color: #f9fafb; padding: 16px; }
+    code { background: #edf2f7; padding: 2px 4px; }
+    pre code { background: transparent; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="index.html">Início</a>
+    <a href="prd.html">PRD</a>
+    <a href="rfc.html">RFC</a>
+    <a href="fdd.html">FDD</a>
+    <a href="tracker.html">Tracker</a>
+    <a href="adrs.html">ADRs</a>
+  </nav>
+  <p class="meta"><strong>Commit de origem:</strong> <code>e7f6311b96ee3b21bf8cb7077f53a6e4045143eb</code><br>
+  <strong>Gerado em:</strong> 2026-11-28T19:10:18.098Z</p>
+  <h1>PRD: Sistema de Webhooks de Notificação de Pedidos</h1>
+<h2>Resumo e contexto</h2>
+<p>O OMS notificará clientes B2B quando o status de seus pedidos mudar. A feature resolve o polling periódico feito por clientes contra <code>GET /orders</code> e permite entrega outbound próxima de tempo real.</p>
+<h2>Problema e motivação</h2>
+<p>Atlas Comercial, MaxDistribuição e Nova Cargo precisam acompanhar mudanças de status. Hoje fazem requisições repetidas, tornando a integração lenta e custosa. Clientes consideraram aceitável qualquer entrega abaixo de 10 segundos.</p>
+<h2>Público-alvo e cenários de uso</h2>
+<ul>
+<li>Operações de clientes B2B que precisam atualizar sistemas próprios após mudança de pedido.</li>
+<li>Usuários autenticados da plataforma que cadastram webhooks e consultam entregas.</li>
+<li>Administradores que reprocessam notificações da DLQ.</li>
+</ul>
+<p>Exemplos:</p>
+<ul>
+<li>Receber quando um pedido muda de <code>PAID</code> para <code>PROCESSING</code>.</li>
+<li>Receber somente <code>SHIPPED</code> e <code>DELIVERED</code>.</li>
+<li>Identificar uma reentrega por <code>X-Event-Id</code>.</li>
+<li>Investigar uma entrega falha e solicitar replay autorizado.</li>
+</ul>
+<h2>Objetivos e métricas de sucesso</h2>
+<table><thead><tr>
+<th>Objetivo</th>
+<th>Métrica</th>
+<th>Meta</th>
+</tr></thead><tbody>
+<tr>
+<td>Aproximar entrega de tempo real</td>
+<td>Tempo entre commit da alteração e entrega</td>
+<td>Inferior a 10 segundos na operação normal</td>
+</tr>
+<tr>
+<td>Eliminar dependência de polling</td>
+<td>Clientes utilizando notificações outbound</td>
+<td>Cobertura dos três clientes solicitantes</td>
+</tr>
+<tr>
+<td>Preservar eventos durante indisponibilidade</td>
+<td>Perda de evento após commit</td>
+<td>Zero eventos perdidos por indisponibilidade externa</td>
+</tr>
+<tr>
+<td>Limitar falhas permanentes</td>
+<td>Tentativas antes da DLQ</td>
+<td>Cinco tentativas</td>
+</tr>
+<tr>
+<td>Garantir autenticidade</td>
+<td>Assinaturas válidas</td>
+<td>HMAC-SHA256 por endpoint</td>
+</tr>
+</tbody></table>
+<h2>Escopo</h2>
+<h3>Incluído</h3>
+<ul>
+<li>Cadastro de webhook com URL, customer e status inscritos.</li>
+<li>Secret gerada pela aplicação e devolvida na criação.</li>
+<li>Rotação de secret com período paralelo de 24 horas.</li>
+<li>Entrega HTTPS com payload JSON.</li>
+<li>Worker separado com polling de 2 segundos.</li>
+<li>Retry, backoff, timeout e DLQ.</li>
+<li>Histórico das últimas entregas.</li>
+<li>Replay manual por role ADMIN.</li>
+<li>Filtros por status no momento da criação da outbox.</li>
+</ul>
+<h3>Fora de escopo</h3>
+<ul>
+<li>Notificação por e-mail quando o cliente falha três vezes.</li>
+<li>Dashboard visual para clientes.</li>
+<li>Ordering global entre pedidos.</li>
+<li>Rate limiting por cliente nesta fase.</li>
+<li>Arquivamento automático da outbox.</li>
+<li>Entrega exactly-once.</li>
+</ul>
+<h2>Requisitos funcionais</h2>
+<table><thead><tr>
+<th>ID</th>
+<th>Requisito</th>
+</tr></thead><tbody>
+<tr>
+<td>RF-01</td>
+<td>Criar webhook para um customer com URL, secret e lista de status</td>
+</tr>
+<tr>
+<td>RF-02</td>
+<td>Listar webhooks de um customer</td>
+</tr>
+<tr>
+<td>RF-03</td>
+<td>Editar URL, status inscritos e estado ativo</td>
+</tr>
+<tr>
+<td>RF-04</td>
+<td>Remover webhook</td>
+</tr>
+<tr>
+<td>RF-05</td>
+<td>Gerar secret exclusiva por endpoint</td>
+</tr>
+<tr>
+<td>RF-06</td>
+<td>Rotacionar secret com validade paralela da anterior por 24 horas</td>
+</tr>
+<tr>
+<td>RF-07</td>
+<td>Rejeitar URL HTTP e aceitar somente HTTPS</td>
+</tr>
+<tr>
+<td>RF-08</td>
+<td>Inserir evento na outbox na mesma transação de mudança de status</td>
+</tr>
+<tr>
+<td>RF-09</td>
+<td>Filtrar eventos na inserção conforme status inscritos</td>
+</tr>
+<tr>
+<td>RF-10</td>
+<td>Processar a outbox em worker separado</td>
+</tr>
+<tr>
+<td>RF-11</td>
+<td>Entregar JSON com <code>event_id</code>, tipo, timestamp, pedido e customer</td>
+</tr>
+<tr>
+<td>RF-12</td>
+<td>Incluir <code>X-Event-Id</code>, <code>X-Signature</code>, <code>X-Timestamp</code> e <code>X-Webhook-Id</code></td>
+</tr>
+<tr>
+<td>RF-13</td>
+<td>Repetir entrega com backoff limitado</td>
+</tr>
+<tr>
+<td>RF-14</td>
+<td>Registrar falhas permanentes em DLQ separada</td>
+</tr>
+<tr>
+<td>RF-15</td>
+<td>Permitir replay pela DLQ somente para ADMIN</td>
+</tr>
+<tr>
+<td>RF-16</td>
+<td>Consultar histórico de entregas por webhook</td>
+</tr>
+<tr>
+<td>RF-17</td>
+<td>Limitar payload a 64 KB</td>
+</tr>
+<tr>
+<td>RF-18</td>
+<td>Permitir que o cliente deduplique reentregas por <code>X-Event-Id</code></td>
+</tr>
+</tbody></table>
+<h2>Requisitos não funcionais</h2>
+<ul>
+<li>Latência normal abaixo de 10 segundos.</li>
+<li>Timeout de entrega de 10 segundos.</li>
+<li>Polling a cada 2 segundos.</li>
+<li>HMAC-SHA256 sobre o corpo.</li>
+<li>Secret única por endpoint.</li>
+<li>TLS obrigatório.</li>
+<li>Backoff e cinco tentativas.</li>
+<li>Processamento em lote pequeno.</li>
+<li>Logs Pino sem secrets ou tokens.</li>
+<li>Reuso dos padrões JWT, Zod, AppError e módulos existentes.</li>
+<li>Ordem por <code>order_id</code> preservada enquanto houver single-worker.</li>
+</ul>
+<h2>Decisões e trade-offs principais</h2>
+<ul>
+<li>Outbox em MySQL elimina dependencia de Redis, mas requer worker e limpeza futura.</li>
+<li>Polling atende latência, mas introduz até 2 segundos de atraso em condições normais.</li>
+<li>At-least-once garante recuperação de falha com duplicatas possíveis.</li>
+<li>Retry limitado evita backlog infinito, mas eventos vão à DLQ após janela definida.</li>
+<li>Secret por endpoint aumenta isolamento, mas exige rotacao e armazenamento seguro.</li>
+</ul>
+<h2>Dependências</h2>
+<ul>
+<li>Aplicação atual Node.js/TypeScript, Express, Prisma e MySQL.</li>
+<li>Máquina de estados de pedidos e <code>changeStatus</code>.</li>
+<li>Autenticação JWT e <code>requireRole</code>.</li>
+<li>Middleware Zod e classes <code>AppError</code>.</li>
+<li>Logger Pino.</li>
+<li>Instância separada do worker.</li>
+</ul>
+<h2>Riscos e mitigação</h2>
+<table><thead><tr>
+<th>Risco</th>
+<th>Probabilidade</th>
+<th>Impacto</th>
+<th>Mitigação</th>
+</tr></thead><tbody>
+<tr>
+<td>Cliente externo indisponível por longo período</td>
+<td>Média</td>
+<td>Médio: backlog e DLQ</td>
+<td>Backoff limitado, timeout e replay administrativo</td>
+</tr>
+<tr>
+<td>Vazamento de secret</td>
+<td>Baixa</td>
+<td>Alto: envio autenticado por terceiro</td>
+<td>Secret por endpoint, rotação, grace period de 24h e redaction</td>
+</tr>
+<tr>
+<td>Acúmulo de eventos na outbox</td>
+<td>Média</td>
+<td>Médio: latência e crescimento da base</td>
+<td>Polling, lote pequeno e métricas da idade da fila</td>
+</tr>
+<tr>
+<td>Duplicatas entregues</td>
+<td>Média</td>
+<td>Médio: processamento duplicado no cliente</td>
+<td><code>X-Event-Id</code> estável e instrução de deduplicação</td>
+</tr>
+<tr>
+<td>Paralelização quebrar ordering</td>
+<td>Baixa nesta fase</td>
+<td>Médio</td>
+<td>Manter single-worker até decisão futura de particionamento</td>
+</tr>
+<tr>
+<td>Payload acima do limite</td>
+<td>Baixa</td>
+<td>Médio: evento não entregue</td>
+<td>Limite de 64 KB e erro explícito</td>
+</tr>
+</tbody></table>
+<h2>Critérios de aceitação</h2>
+<ul>
+<li>Cadastrar, editar, listar e remover webhook autenticado.</li>
+<li>Rejeitar HTTP e URLs inválidas.</li>
+<li>Mudança de status gera evento apenas para filtros compatíveis.</li>
+<li>Commit cria evento na outbox sem executar HTTP síncrono.</li>
+<li>Worker entrega dentro da janela normal de 10 segundos.</li>
+<li>Timeout gera retry.</li>
+<li>Cinco falhas levam à DLQ.</li>
+<li>Replay é permitido apenas por ADMIN e gera auditoria.</li>
+<li>Entregas mostram histórico, status, resposta e tempo.</li>
+<li>Reentrega usa o mesmo <code>X-Event-Id</code>.</li>
+</ul>
+<h2>Estratégia de testes e validação</h2>
+<ul>
+<li>Testes unitários para validação Zod, filtros por status e assinatura HMAC.</li>
+<li>Testes de transação simulando falha na outbox para confirmar rollback.</li>
+<li>Testes do worker com receptor HTTP lento, fora do ar e retornando 2xx.</li>
+<li>Testes de timeout, backoff, quinta falha e replay.</li>
+<li>Testes de autorização do replay com roles ADMIN e OPERATOR.</li>
+<li>Testes de contrato dos seis endpoints HTTP.</li>
+<li>Testes ponta a ponta com mudança real de status e receptor de teste.</li>
+</ul>
+</body>
+</html>
