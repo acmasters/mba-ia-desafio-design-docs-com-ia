@@ -17,9 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint . --ext .ts",
-    "format": "prettier --write .",
-    "docs:site": "node scripts/generate-docs-site.mjs",
-    "docs:update": "node scripts/update-docs.mjs"
+    "format": "prettier --write ."
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -73,4 +73,3 @@
 | COD-14 | docs/FDD.md | Contrato | API usa validação Zod de params, query e body | CODIGO | src/middlewares/validate.middleware.ts |
 | COD-15 | docs/FDD.md | Integração | Orders usa router autenticado e valida status por Zod | CODIGO | src/modules/orders/order.routes.ts |
 | COD-16 | docs/adrs/ADR-006-reuso-padroes-projeto.md | Decisão | Códigos de erro existentes são centralizados | CODIGO | src/shared/errors/http-errors.ts |
-| COD-17 | docs/adrs/ADR-007-maquina-de-estados-pedidos.md | Decisão | Máquina de estados permite SHIPPED -> CANCELLED | CODIGO | src/modules/orders/order.status.ts |

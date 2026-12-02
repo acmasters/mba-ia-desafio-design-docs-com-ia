@@ -18,8 +18,6 @@ Incluído: cadastro, edição, remoção e listagem de endpoints; filtros por st
 
 Excluído: e-mail, dashboard visual, ordering global, rate limiting por cliente nesta fase e arquivamento automático da outbox.
 
-Regra da máquina de estados vigente: um pedido em `SHIPPED` pode mudar para `DELIVERED` ou `CANCELLED`. Portanto, `SHIPPED` -> `CANCELLED` gera o mesmo evento `order.status_changed`, com `from_status: "SHIPPED"` e `to_status: "CANCELLED"`.
-
 ## Integração com o sistema existente
 
 - [`src/modules/orders/order.service.ts`](../src/modules/orders/order.service.ts): estender `changeStatus` para criar eventos dentro da mesma transação Prisma que atualiza pedido, estoque e histórico.
@@ -53,8 +51,6 @@ Regra da máquina de estados vigente: um pedido em `SHIPPED` pode mudar para `DE
 8. Faz commit da transação.
 
 Qualquer falha na outbox causa rollback da transação completa.
-
-A transição `SHIPPED` → `CANCELLED` também gera evento de mudança de status no outbox.
 
 Payload JSON:
 
